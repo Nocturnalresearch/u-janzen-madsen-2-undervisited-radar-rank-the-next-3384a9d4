@@ -77,10 +77,28 @@ def platform_drift(games):
         try:
             visits = game.get("visits")
             daily = game.get("daily_visits") or []
-            if visits is None or visits < ELIGIBLE_MAX_VISITS:
+            if (isinstance(visits, bool)
+                    or not isinstance(visits, (int, float))
+                    or (isinstance(visits, float)
+                        and not math.isfinite(visits))):
                 continue
-            points = [(i, math.log(max(0, int(v)) + 1))
-                      for i, v in enumerate(daily) if int(v) > 0]
+            if visits < ELIGIBLE_MAX_VISITS:
+                continue
+            if not isinstance(daily, (list, tuple)):
+                continue
+            # Sanitize like predicted_total: non-finite or non-numeric
+            # counts become 0, negatives clamp to 0, positions preserved.
+            clean = []
+            for value in daily:
+                if (isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or (isinstance(value, float)
+                            and not math.isfinite(value))):
+                    clean.append(0)
+                else:
+                    clean.append(max(0, int(value)))
+            points = [(i, math.log(v + 1))
+                      for i, v in enumerate(clean) if v > 0]
             if len(points) < 2:
                 continue
             xs = [p[0] for p in points]
@@ -89,9 +107,9 @@ def platform_drift(games):
             slopes.append(slope)
         except (TypeError, ValueError, AttributeError):
             continue
-    if not slopes:
-        return 0.0
-    return median(slopes)
+    # No established games in this snapshot: no measurable drift, so the
+    # median is undefined — fall back to 0.0 instead of failing.
+    return median(slopes) if slopes else 0.0
 
 
 def predicted_total(game):
@@ -99,14 +117,27 @@ def predicted_total(game):
 
     Returns None when the game has no usable daily signal.
     """
-    try:
-        visits = game.get("visits")
-        daily = game.get("daily_visits") or []
-        if visits is None:
-            return None
-        daily = [int(v) for v in daily]
-    except (TypeError, ValueError):
+    visits = game.get("visits")
+    if isinstance(visits, bool) or not isinstance(visits, (int, float)):
         return None
+    if isinstance(visits, float) and not math.isfinite(visits):
+        return None
+    raw_daily = game.get("daily_visits") or []
+    if not isinstance(raw_daily, (list, tuple)):
+        return None
+    # Sanitize daily counts: non-finite or non-numeric values become 0
+    # (the fit uses nonzero days only, so they are ignored) and negative
+    # counts clamp to 0. Positions are preserved so later days keep their
+    # day index. A corrupt count can never crash the run or poison a
+    # projection.
+    daily = []
+    for value in raw_daily:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            daily.append(0)
+        elif isinstance(value, float) and not math.isfinite(value):
+            daily.append(0)
+        else:
+            daily.append(max(0, int(value)))
 
     nz = [v for v in daily if v > 0]
     if not nz:
