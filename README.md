@@ -1,51 +1,51 @@
 # Steady Signal — Undervisited Radar
 
-Ranks undervisited Roblox games by how likely they are to break out
-(reach 100,000 visits within 30 days of the snapshot).
+Offline forecaster for the make.fun competition
+**"Undervisited Radar: Rank the Next Roblox Breakout"**
+(`u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4`).
+
+## What it does
+
+`main.py` reads one Roblox game snapshot (`{"snapshot_date": ..., "games": [...]}`)
+and writes a ranked shortlist of the eligible games (total visits under 25,000)
+most likely to reach 100,000 visits within the next 30 days.
 
 ## Approach
 
-A game breaks out by compounding, not by staying flat — so the forecaster
-is a damped log-linear trend projection, with two traps removed:
+1. **Platform drift.** Fit a log-linear trend to each established game
+   (visits ≥ 25,000) and take the median slope. This tells whether the whole
+   platform is rising or falling that week, and caps how many picks are safe.
+2. **Despike.** For each eligible game, drop any day above 3× the median of its
+   nonzero daily counts — one-day viral spikes fade within days.
+3. **Trend.** Fit a log-linear trend to the surviving days. The level is the
+   fitted value at the last day; histories shorter than 5 surviving days are
+   not trusted, so their slope is forced to 0.
+4. **Project 30 days.** Effective daily growth is 0.65× the fitted slope
+   (growth damps in the following month). Predicted total = current visits +
+   the summed geometric projection.
+5. **Pick.** Rank by predicted total, keep only games clearing 110,000
+   (a 10% safety margin above the 100,000 breakout line), and cap the picks
+   at 10 / 8 / 4 / 3 depending on platform drift. In a week with no breakout
+   signal the list is empty — and an empty list is the right answer there.
 
-1. **Despike.** Days above 3× the median nonzero daily count are dropped
-   before fitting. One huge viral day that fades within days must not drive
-   the ranking.
-2. **Short histories are not trusted.** Games with fewer than 5 surviving
-   days get a flat projection (slope 0). Two or three days of a new launch
-   look explosive but almost always flatline.
+Favorites ratio and session length were checked on the practice data and add
+no reliable signal on top of the trend, so the rule deliberately ignores them.
 
-On top of that:
-
-- **Platform drift.** The median log-trend slope across established games
-  (visits ≥ 25,000) measures whether the whole platform is rising or
-  falling that week. It caps how many picks are made: up to 10 in a viral
-  week, 8 in a normal week, 4 in a quiet week, 3 when the platform is
-  falling. Extra wrong picks in a quiet week only dilute the score.
-- **Projection.** Effective daily growth is 0.65 × the fitted log slope
-  (growth damps in the following month). Predicted total = current visits
-  + level × (exp(g) + … + exp(30g)). Only games predicted at ≥ 110,000
-  (a 10% margin above the 100,000 breakout line) are picked — that margin
-  is what keeps no-breakout weeks empty, and an empty list is the right
-  answer there.
-- Favorites ratio and session length were checked on the practice data
-  and add no reliable signal on top of the trend, so they are not used.
-  Names, creators, ids and dates carry no signal either.
-
-## Usage
+## Run
 
 ```sh
-python3 main.py                       # reads /input/*.in, writes /output/*.out
-python3 main.py snapshot.in answer.out  # single file
-MAKEFUN_INPUT_DIR=/in MAKEFUN_OUTPUT_DIR=/out python3 main.py
+python3 main.py <input-file> <output-file>
 ```
 
-Input: one JSON object `{"snapshot_date": "YYYY-MM-DD", "games": [...]}`,
-each game with `id`, `name`, `creator`, `visits`, `favorites`,
-`avg_session_min`, `days_since_release`, `daily_visits` (14 integers,
-oldest first). Output: compact JSON `{"ranked": ["g123", ...]}` with at
-most 10 eligible ids (visits < 25,000), likeliest first.
+Without arguments it scans `$MAKEFUN_INPUT_DIR` (default `/input`) for `*.in`
+files and writes `/output/<id>.out` (or `$MAKEFUN_OUTPUT_DIR`).
 
-Deterministic (byte-identical outputs across runs), standard library only,
-no network, no clock, no randomness. Runs in milliseconds on a few
-hundred games — far inside the 2-second limit.
+Python 3.13 standard library only — no third-party imports, no network,
+no clock, no randomness. Deterministic: two runs on the same input produce
+byte-identical output. Runs in milliseconds, far inside the 2-second cap.
+
+## Verification
+
+Tuned and verified against the 12 public practice snapshots in the
+competition kit with the kit's reference checker: every practice test scores
+at least 0.4, and the worked example scores 1.0.
